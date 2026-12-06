@@ -313,7 +313,7 @@ function TurnPanel(p: {
     const why = endText(state, seat);
     return (
       <section className={`turn-panel finished ${won ? "won" : ""}`}>
-        <h2>{draw ? "Draw" : seat ? (won ? "You win" : "You lose") : `${winnerName} wins`}</h2>
+        <h2>{state.endReason === "bothLeft" ? "Game over" : draw ? "Draw" : seat ? (won ? "You win" : "You lose") : `${winnerName} wins`}</h2>
         <p className="turn-sub">{why}</p>
         {seat && <button className="btn btn-primary btn-big" onClick={() => p.act({ type: "rematch" })}>Rematch</button>}
       </section>

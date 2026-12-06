@@ -8,7 +8,7 @@ import {
 } from "./chess";
 
 export type Seat = "A" | "B";
-export type EndReason = "king" | "resign" | "time" | "abandon" | "draw";
+export type EndReason = "king" | "resign" | "time" | "abandon" | "draw" | "bothLeft";
 
 /** How long a player can be disconnected mid-game before they lose. */
 export const ABANDON_MS = 3 * 60_000;
@@ -215,6 +215,7 @@ export function endText(pub: PublicState, viewer: Seat | null): string {
   const r = pub.endReason;
   if (!r) return pub.winReason ?? "";
   if (r === "draw") return "Draw agreed";
+  if (r === "bothLeft") return "Both players left";
   const name = (s: Seat | null) => (s ? pub.seats[s]?.name ?? "Opponent" : "");
   const winner = pub.winner, loser = pub.loser ?? (winner ? otherSeat(winner) : null);
   const you = (s: Seat | null) => viewer !== null && s === viewer;
@@ -243,11 +244,13 @@ function finish(pub: PublicState, winner: Seat | null, reason: EndReason, now: n
   log(pub, winner, winner ? `${pub.winReason}. ${pub.seats[winner]!.name} wins.` : `${pub.winReason}.`);
 }
 
-/** Ends the game because `loser` has been disconnected too long. Presence is checked by the caller. */
-export function abandonGame(pubIn: PublicState, secretIn: SecretState, loser: Seat, now = Date.now()) {
+/** Ends the game because `loser` has been disconnected too long (null: both players left).
+ *  Presence is checked by the caller. */
+export function abandonGame(pubIn: PublicState, secretIn: SecretState, loser: Seat | null, now = Date.now()) {
   if (pubIn.status !== "playing") return "The game isn't in progress.";
   const pub: PublicState = structuredClone(pubIn);
-  finish(pub, otherSeat(loser), "abandon", now);
+  if (loser) finish(pub, otherSeat(loser), "abandon", now);
+  else finish(pub, null, "bothLeft", now);
   return { pub, secret: structuredClone(secretIn) };
 }
 

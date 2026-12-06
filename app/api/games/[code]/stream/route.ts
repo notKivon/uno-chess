@@ -2,6 +2,7 @@ import { seatForToken } from "@/lib/game";
 import { store, usingSupabase } from "@/lib/store";
 import { presenceOf, subscribe } from "@/lib/hub";
 import { err, normalizeCode } from "@/lib/api";
+import { settleAbandoned } from "@/lib/settle";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -10,8 +11,9 @@ export const runtime = "nodejs";
 export async function GET(req: Request, { params }: { params: Promise<{ code: string }> }) {
   if (usingSupabase) return err("Live updates come from Supabase Realtime on this server.", 404);
   const code = normalizeCode((await params).code);
-  const game = await store.get(code);
-  if (!game) return err("No game with that code.", 404);
+  const found = await store.get(code);
+  if (!found) return err("No game with that code.", 404);
+  const game = await settleAbandoned(code, found);
   const seat = seatForToken(game.secret, new URL(req.url).searchParams.get("t"));
 
   const enc = new TextEncoder();

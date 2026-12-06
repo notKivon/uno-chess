@@ -21,7 +21,8 @@ export default function Home() {
     // Only offer to go back to a game that still exists and isn't over.
     fetch(`/api/games/${last}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d && d.state.status !== "finished") setLastGame(last); })
+      // Hide it once the game is over, or once both players have left (you're on this page, so not connected).
+      .then((d) => { if (d && d.state.status !== "finished" && (d.online?.A || d.online?.B)) setLastGame(last); })
       .catch(() => {});
   }, []);
 
