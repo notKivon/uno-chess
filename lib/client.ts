@@ -5,7 +5,8 @@ import { createClient } from "@supabase/supabase-js";
 import { act, Action, PREDICTABLE, PublicState, Seat } from "./game";
 
 const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const SB_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+// Prefer the publishable key; fall back to the name Vercel's Supabase integration may set.
+const SB_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const realtime = SB_URL && SB_KEY ? createClient(SB_URL, SB_KEY, { auth: { persistSession: false } }) : null;
 
 const tokenKey = (code: string) => `unochess:token:${code}`;

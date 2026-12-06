@@ -42,9 +42,13 @@ const memoryStore: Store = {
 
 // ---------- Supabase store ----------
 
+// Prefer the new secret key; fall back to the names Vercel's Supabase integration may set.
+const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+const SB_SECRET = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+
 let client: SupabaseClient | null = null;
 export function sb() {
-  client ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
+  client ??= createClient(SB_URL!, SB_SECRET!, {
     auth: { persistSession: false },
   });
   return client;
@@ -80,5 +84,5 @@ const supabaseStore: Store = {
   },
 };
 
-export const usingSupabase = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SECRET_KEY);
+export const usingSupabase = Boolean(SB_URL && SB_SECRET);
 export const store: Store = usingSupabase ? supabaseStore : memoryStore;
