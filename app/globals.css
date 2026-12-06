@@ -510,7 +510,9 @@ button { font: inherit; color: inherit; }
   transform: translate(5px, 5px); z-index: -1;
 }
 .pile-cue {
-  height: 12px; display: flex; align-items: center;
+  height: 12px; display: flex; align-items: center; justify-content: center;
+  width: 0; min-width: 100%; /* never widens the deck column (on phones the text is wider than the
+     card, and the pile would jump sideways as the cue clears on Draw, mid-flip) */
   font-size: .85rem; font-weight: 700; color: var(--turn); white-space: nowrap;
 }
 
@@ -539,12 +541,20 @@ button { font: inherit; color: inherit; }
 .flipper.settled, .flipper.then-settle { opacity: .55; transform: rotate(4deg) scale(.94); }
 @media (prefers-reduced-motion: reduce) {
   .move-pips span, .turn-panel, .deck-btn .gcard-back { transition: none; }
+  /* No slide or flip; a card that ended the turn stays bright for a moment, then fades. */
+  .flipper { transition: opacity .35s ease; }
+  .flipper.then-settle { animation: bright 1.95s linear, settle-fade .4s ease 1.95s; }
 }
+@keyframes bright { from, to { opacity: 1; } }
+@keyframes settle-fade { from { opacity: 1; } }
 @media (prefers-reduced-motion: no-preference) {
   .flipper.flip-in { animation: flip-in .75s cubic-bezier(.3,.7,.3,1) backwards; }
-  .flipper.flip-in.then-settle { animation: flip-in .75s cubic-bezier(.3,.7,.3,1) backwards, hold 1.2s linear .75s, settle .4s ease 1.95s backwards; }
+  /* Order matters: later animations win. `hold` (listed first, lowest priority) keeps the card
+     bright and flat until it settles, so the flip runs at full opacity (opacity < 1 would flatten
+     the 3D faces); `settle` must not fill backwards or it would cover the flip from frame one. */
+  .flipper.flip-in.then-settle { animation: hold 1.95s linear, flip-in .75s cubic-bezier(.3,.7,.3,1) backwards, settle .4s ease 1.95s; }
   .flipper.reveal { animation: reveal .45s cubic-bezier(.3,.7,.3,1) backwards; }
-  .flipper.reveal.then-settle { animation: reveal .45s cubic-bezier(.3,.7,.3,1) backwards, hold 1.2s linear .45s, settle .4s ease 1.65s backwards; }
+  .flipper.reveal.then-settle { animation: hold 1.65s linear, reveal .45s cubic-bezier(.3,.7,.3,1) backwards, settle .4s ease 1.65s; }
   .draw-pending { animation: draw-out .3s cubic-bezier(.3,.7,.3,1); }
 }
 .discard { position: relative; perspective: 600px; }

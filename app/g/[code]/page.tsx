@@ -30,8 +30,8 @@ export default function GamePage() {
   const [revivePick, setRevivePick] = useState<PieceType | null>(null);
   const [promo, setPromo] = useState<{ from: number; to: number } | null>(null);
   const [copied, setCopied] = useState(false);
-  /** Card id showing when we clicked Draw (null = none yet); undefined when not drawing. */
-  const [drawFrom, setDrawFrom] = useState<number | null | undefined>(undefined);
+  /** Pile card (pileKey) showing when we clicked Draw (null = none yet); undefined when not drawing. */
+  const [drawFrom, setDrawFrom] = useState<string | null | undefined>(undefined);
   const [defaultName, setDefaultName] = useState("");
 
   useEffect(() => setDefaultName(getName()), []);
@@ -115,7 +115,7 @@ export default function GamePage() {
   }
 
   const act = async (a: Action) => {
-    if (a.type === "draw") setDrawFrom(state.card?.id ?? null);
+    if (a.type === "draw") setDrawFrom(pileKey(state));
     await send(a);
     if (a.type === "draw") setDrawFrom(undefined);
   };
@@ -252,8 +252,19 @@ function PlayerBar({ state, seat, you, presence, now }: {
   );
 }
 
+/** The turn the pile card was drawn in (a card that ended its turn is shown once the turn counter
+ * has moved on). Only goes up during a game, unlike card ids: a reshuffle can put the card on the
+ * pile straight back on top, and a rejected draw rolls back to the older card. */
+function cardTurn(state: PublicState) {
+  return state.phase === "draw" ? state.turnNumber - 1 : state.turnNumber;
+}
+/** Identifies one draw's card on the pile. */
+function pileKey(state: PublicState): string | null {
+  return state.card ? `${cardTurn(state)}:${state.card.id}` : null;
+}
+
 function TurnPanel(p: {
-  state: PublicState; seat: Seat | null; myTurn: boolean; drawFrom: number | null | undefined; pool: Piece[];
+  state: PublicState; seat: Seat | null; myTurn: boolean; drawFrom: string | null | undefined; pool: Piece[];
   revivePick: PieceType | null; setRevivePick: (t: PieceType | null) => void;
   act: (a: Action) => void;
 }) {
@@ -263,24 +274,35 @@ function TurnPanel(p: {
 
   // Cards that end the turn on the spot (0, Skip, Reverse, +2 with nothing to revive…) still get
   // their flip, then settle onto the pile.
-  const seenCard = useRef(state.card?.id ?? -1);
-  const instantCard = useRef<number | null>(null);
+  const drawTurn = cardTurn(state);
+  const cardKey = pileKey(state);
+  // The card already on the pile when the page loads doesn't animate; only later draws do.
+  const seen = useRef({ key: cardKey, turn: drawTurn });
+  const animKey = useRef<string | null>(null);
+  const instantCard = useRef<string | null>(null);
   // Draws are normally shown instantly from the known upcoming cards. Only if the browser couldn't
   // predict it (the card on the pile is still the one from before the click) does a face-down card
   // wait on the pile, flipping face up in place when the server answers.
-  const showPending = drawing && (state.card?.id ?? null) === drawFrom;
+  const showPending = drawing && cardKey === drawFrom;
   const pendingShown = useRef(false);
-  const revealed = useRef<number | null>(null);
-  if (state.card && state.card.id !== seenCard.current) {
-    seenCard.current = state.card.id;
-    if (pendingShown.current) revealed.current = state.card.id;
+  const revealed = useRef<string | null>(null);
+  if (cardKey && cardKey !== seen.current.key) {
+    // Going back to an earlier draw (a rolled-back prediction) just shows that card again.
+    const fresh = drawTurn >= seen.current.turn;
+    seen.current = { key: cardKey, turn: drawTurn };
+    animKey.current = fresh ? cardKey : null;
+    revealed.current = fresh && pendingShown.current ? cardKey : null;
+    instantCard.current = fresh && state.phase === "draw" ? cardKey : null;
     pendingShown.current = false;
-    instantCard.current = state.phase === "draw" ? state.card.id : null;
   }
+  // A draw that ended without a new card (rejected) mustn't leave the next card thinking it was
+  // waited on face down.
+  if (!drawing) pendingShown.current = false;
+  if (showPending) pendingShown.current = true;
   // Total moves this card gave (a wild's count is only known once chosen).
-  const moveTotal = useRef({ id: -1, n: 0 });
-  if (state.card && state.phase === "moves") {
-    if (moveTotal.current.id !== state.card.id) moveTotal.current = { id: state.card.id, n: 0 };
+  const moveTotal = useRef<{ key: string | null; n: number }>({ key: null, n: 0 });
+  if (cardKey && state.phase === "moves") {
+    if (moveTotal.current.key !== cardKey) moveTotal.current = { key: cardKey, n: 0 };
     moveTotal.current.n = Math.max(moveTotal.current.n, state.movesLeft);
   }
 
@@ -299,9 +321,9 @@ function TurnPanel(p: {
   }
 
   const live = state.card && state.phase !== "draw";
-  const instant = !!state.card && instantCard.current === state.card.id && state.phase === "draw";
-  if (showPending) pendingShown.current = true;
-  const enter = state.card && revealed.current === state.card.id ? "reveal" : "flip-in";
+  const animate = !!cardKey && animKey.current === cardKey;
+  const instant = animate && instantCard.current === cardKey && state.phase === "draw";
+  const enter = !animate ? "" : revealed.current === cardKey ? "reveal" : "flip-in";
   const cardClass = live ? enter : instant ? `${enter} then-settle` : "settled";
   const canDraw = myTurn && state.phase === "draw" && !drawing;
 
@@ -358,7 +380,7 @@ function TurnPanel(p: {
         <div className="discard">
           {state.card ? (
             // Two faces so the flip shows the card's back first, then its face.
-            <div key={state.card.id} className={`flipper ${cardClass}`}>
+            <div key={cardKey} className={`flipper ${cardClass}`}>
               <GameCard card={state.card} size="lg" className="face face-front" />
               <div className="face face-back" aria-hidden="true"><CardBack size="lg" /></div>
             </div>
