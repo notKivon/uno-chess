@@ -53,7 +53,7 @@ export function Lobby(p: Props) {
             <PlayerRow name={state.seats.A.name} role="Host" online={presence?.A} you={seat === "A"} />
             {opponent
               ? <PlayerRow name={opponent.name} role="Opponent" online={presence?.B} you={seat === "B"} />
-              : <li className="lp lp-empty"><span className="lp-dot" /><span>Waiting for an opponent to join with the code</span></li>}
+              : <li className="lp lp-empty"><span className="lp-dot" /><span>Waiting for an opponent</span></li>}
           </ul>
           {presence && presence.spectators > 0 && (
             <p className="hint">{presence.spectators} watching</p>
@@ -83,7 +83,7 @@ export function Lobby(p: Props) {
         {p.error && <p className="error" role="alert">{p.error}</p>}
         {host ? (
           <button className="btn btn-primary btn-big" onClick={p.onStart} disabled={!opponent || p.busy}>
-            {opponent ? "Start game" : "Waiting for opponent…"}
+            Start game
           </button>
         ) : (
           <p className="lobby-wait">

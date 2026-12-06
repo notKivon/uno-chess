@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  CARD_KEYS, CardKey, cardMeaning, ColorMode, defaultSettings, MAX_PER_CARD, Settings, STANDARD_COUNTS,
+  CARD_KEYS, CardKey, cardLabel, cardMeaning, ColorMode, defaultSettings, MAX_PER_CARD, Settings, STANDARD_COUNTS,
   TIMER_INCREMENTS, TIMER_MINUTES,
 } from "@/lib/cards";
 import { GameCard } from "./GameCard";
@@ -101,10 +101,11 @@ export function DeckList({ value, onChange, disabled }: Props) {
                 <GameCard card={{ key: k, color: sampleColor(k) }} size="sm" />
                 <span className="deck-meaning">{cardMeaning(k, value.wildMax)}</span>
               </label>
-              <div className="stepper" aria-label={`Number of ${k} cards`}>
+              <div className="stepper" role="group" aria-label={`Number of ${cardLabel(k)} cards`}>
                 <button type="button" onClick={() => set(k, { count: value.counts[k] - 1 })} disabled={disabled || !on || value.counts[k] <= 0} aria-label="Fewer">−</button>
                 <input
                   type="number" inputMode="numeric" min={0} max={MAX_PER_CARD} value={value.counts[k]} disabled={disabled || !on}
+                  aria-label={`${cardLabel(k)} cards in the deck`}
                   onChange={(e) => set(k, { count: Number(e.target.value) || 0 })}
                 />
                 <button type="button" onClick={() => set(k, { count: value.counts[k] + 1 })} disabled={disabled || !on || value.counts[k] >= MAX_PER_CARD} aria-label="More">+</button>

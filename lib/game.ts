@@ -8,6 +8,10 @@ import {
 } from "./chess";
 
 export type Seat = "A" | "B";
+export type EndReason = "king" | "resign" | "time" | "abandon" | "draw";
+
+/** How long a player can be disconnected mid-game before they lose. */
+export const ABANDON_MS = 3 * 60_000;
 export type Phase = "draw" | "moves" | "revive" | "wild";
 /** waiting = lobby (host is choosing options / waiting for an opponent). */
 export type Status = "waiting" | "playing" | "finished";
@@ -44,6 +48,9 @@ export interface PublicState {
   revived: number[];
   winner: Seat | null;
   winReason: string | null;
+  /** Why the game ended. `loser` is who resigned / flagged / left (null for a draw). */
+  endReason: EndReason | null;
+  loser: Seat | null;
   /** Seat that has offered a draw, if any. */
   drawOffer: Seat | null;
   /** Turn number of each seat's last draw offer, to stop repeated offers in one turn. */
@@ -105,6 +112,8 @@ export function newGame(code: string, settings: Settings, hostName: string, host
     revived: [],
     winner: null,
     winReason: null,
+    endReason: null,
+    loser: null,
     drawOffer: null,
     lastOfferTurn: { A: 0, B: 0 },
     reversals: 0,
@@ -129,7 +138,7 @@ function resetBoard(pub: PublicState) {
   Object.assign(pub, {
     board: pos.board, castling: pos.castling, ep: null, captured: { w: [], b: [] },
     phase: "draw", card: null, movesLeft: 0, reviveLeft: 0, lastMove: null, revived: [],
-    winner: null, winReason: null, drawOffer: null, lastOfferTurn: { A: 0, B: 0 },
+    winner: null, winReason: null, endReason: null, loser: null, drawOffer: null, lastOfferTurn: { A: 0, B: 0 },
     reversals: 0, turnNumber: 1, turnStartedAt: null,
     clocks: { A: pub.settings.timer.minutes * 60_000, B: pub.settings.timer.minutes * 60_000 },
   } satisfies Partial<PublicState>);
@@ -192,16 +201,45 @@ function endTurn(pub: PublicState, now: number) {
   pub.turnNumber += 1;
 }
 
-function finish(pub: PublicState, winner: Seat | null, reason: string, now: number) {
+/** One-line description of how a game ended, from a viewer's point of view (null = spectator / log). */
+export function endText(pub: PublicState, viewer: Seat | null): string {
+  const r = pub.endReason;
+  if (!r) return pub.winReason ?? "";
+  if (r === "draw") return "Draw agreed";
+  const name = (s: Seat | null) => (s ? pub.seats[s]?.name ?? "Opponent" : "");
+  const winner = pub.winner, loser = pub.loser ?? (winner ? otherSeat(winner) : null);
+  const you = (s: Seat | null) => viewer !== null && s === viewer;
+  switch (r) {
+    case "king":
+      if (you(winner)) return "You captured the king";
+      if (you(loser)) return `${name(winner)} captured your king`;
+      return `${name(winner)} captured the king`;
+    case "resign": return you(loser) ? "You resigned" : `${name(loser)} resigned`;
+    case "time": return you(loser) ? "You ran out of time" : `${name(loser)} ran out of time`;
+    case "abandon": return you(loser) ? "You were disconnected too long" : `${name(loser)} left the game`;
+  }
+}
+
+function finish(pub: PublicState, winner: Seat | null, reason: EndReason, now: number) {
   if (pub.turnStartedAt !== null) pub.clocks[pub.turn] = clockLeft(pub, pub.turn, now);
   pub.turnStartedAt = null;
   pub.status = "finished";
   pub.winner = winner;
-  pub.winReason = reason;
+  pub.endReason = reason;
+  pub.loser = winner ? otherSeat(winner) : null;
   pub.movesLeft = 0;
   pub.reviveLeft = 0;
   pub.drawOffer = null;
-  log(pub, winner, winner ? `${pub.seats[winner]!.name} wins: ${reason}` : reason);
+  pub.winReason = endText(pub, null);
+  log(pub, winner, winner ? `${pub.winReason}. ${pub.seats[winner]!.name} wins.` : `${pub.winReason}.`);
+}
+
+/** Ends the game because `loser` has been disconnected too long. Presence is checked by the caller. */
+export function abandonGame(pubIn: PublicState, secretIn: SecretState, loser: Seat, now = Date.now()) {
+  if (pubIn.status !== "playing") return "The game isn't in progress.";
+  const pub: PublicState = structuredClone(pubIn);
+  finish(pub, otherSeat(loser), "abandon", now);
+  return { pub, secret: structuredClone(secretIn) };
 }
 
 function position(pub: PublicState) {
@@ -263,7 +301,7 @@ export function act(pubIn: PublicState, secretIn: SecretState, seat: Seat, actio
 
   // A flag falls the moment anyone notices it, before anything else happens.
   if (timerOn(pub) && clockLeft(pub, pub.turn, now) <= 0) {
-    finish(pub, otherSeat(pub.turn), `${pub.seats[pub.turn]!.name} ran out of time.`, now);
+    finish(pub, otherSeat(pub.turn), "time", now);
     return { pub, secret };
   }
   if (action.type === "timeout") return "There's still time on the clock.";
@@ -281,7 +319,7 @@ export function act(pubIn: PublicState, secretIn: SecretState, seat: Seat, actio
   if (action.type === "acceptDraw") {
     if (!pub.drawOffer || pub.drawOffer === seat) return "There's no draw offer to accept.";
     log(pub, seat, `${name} accepted the draw.`);
-    finish(pub, null, "Draw agreed.", now);
+    finish(pub, null, "draw", now);
     return { pub, secret };
   }
   if (action.type === "declineDraw") {
@@ -292,8 +330,7 @@ export function act(pubIn: PublicState, secretIn: SecretState, seat: Seat, actio
   }
 
   if (action.type === "resign") {
-    log(pub, seat, `${name} resigned.`);
-    finish(pub, otherSeat(seat), "opponent resigned.", now);
+    finish(pub, otherSeat(seat), "resign", now);
     return { pub, secret };
   }
 
@@ -396,7 +433,7 @@ export function act(pubIn: PublicState, secretIn: SecretState, seat: Seat, actio
       if (res.captured) {
         pub.captured[colorOf(res.captured)].push(res.captured);
         if (typeOf(res.captured) === "k") {
-          finish(pub, seat, "captured the king.", now);
+          finish(pub, seat, "king", now);
           return { pub, secret };
         }
       }

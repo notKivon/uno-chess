@@ -1,5 +1,5 @@
 import { PieceSVG } from "./Pieces";
-import type { Card, CardColor, CardKey } from "@/lib/cards";
+import { cardLabel, type Card, type CardColor, type CardKey } from "@/lib/cards";
 
 function Symbol({ k }: { k: CardKey }) {
   if (k === "skip") {
@@ -38,8 +38,11 @@ export function GameCard({
   card, size = "md", className = "",
 }: { card: Pick<Card, "key" | "color">; size?: "sm" | "md" | "lg"; className?: string }) {
   const color: CardColor = card.color;
+  const label = color === "wild"
+    ? (card.key === "draw4" ? "Wild +4 card" : "Wild card")
+    : `${color} ${cardLabel(card.key).toLowerCase()} card`;
   return (
-    <div className={`gcard gcard-${size} gcard-${color} ${className}`} role="img" aria-label={`${color === "wild" ? "" : color + " "}${corner(card.key)} card`}>
+    <div className={`gcard gcard-${size} gcard-${color} ${className}`} role="img" aria-label={label}>
       <span className="gcard-corner tl" aria-hidden="true">{corner(card.key)}</span>
       <div className="gcard-face"><Symbol k={card.key} /></div>
       <span className="gcard-corner br" aria-hidden="true">{corner(card.key)}</span>

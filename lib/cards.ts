@@ -70,14 +70,14 @@ export function cardLabel(key: CardKey): string {
 
 export function cardMeaning(key: CardKey, wildMax = 3): string {
   switch (key) {
-    case "0": return "No moves. Your turn passes.";
-    case "1": return "Make 1 move.";
-    case "skip": return "Your turn is skipped.";
-    case "reverse": return "Swap sides: white becomes black, black becomes white.";
-    case "draw2": return "Bring back up to 2 of your captured pieces.";
-    case "draw4": return "Bring back up to 4 of your captured pieces.";
-    case "wild": return `Choose 1 to ${wildMax} moves.`;
-    default: return `Make ${key} moves.`;
+    case "0": return "Pass";
+    case "1": return "1 move";
+    case "skip": return "Skip turn";
+    case "reverse": return "Swap colours";
+    case "draw2": return "Bring back up to 2";
+    case "draw4": return "Bring back up to 4";
+    case "wild": return `Pick 1–${wildMax} moves`;
+    default: return `${key} moves`;
   }
 }
 

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Color, colorOf, isPromotion, Piece, PIECE_NAME, PieceType, targets as moveTargets, typeOf } from "@/lib/chess";
-import { Action, canReviveOn, clockLeft, colorOfSeat, otherSeat, PublicState, reviveCandidates, Seat, timerOn } from "@/lib/game";
+import { ABANDON_MS, Action, canReviveOn, clockLeft, colorOfSeat, endText, otherSeat, PublicState, reviveCandidates, Seat, timerOn } from "@/lib/game";
 import { getName, Presence, saveName, useGame, useTick } from "@/lib/client";
 import { ChessBoard, PieceGlyph } from "@/components/Board";
 import { CardBack, GameCard } from "@/components/GameCard";
@@ -13,6 +13,7 @@ import { RejoinPanel } from "@/components/RejoinPanel";
 import { ErrorScreen } from "@/components/ErrorScreen";
 
 const colorName = (c: Color) => (c === "w" ? "White" : "Black");
+const LOST_ORDER: PieceType[] = ["q", "r", "b", "n", "p"];
 
 function formatClock(ms: number) {
   const s = Math.max(0, ms) / 1000;
@@ -24,7 +25,7 @@ function formatClock(ms: number) {
 export default function GamePage() {
   const params = useParams<{ code: string }>();
   const code = String(params.code).toUpperCase();
-  const { snap, presence, error, setError, notFound, send, join, rejoin, serverNow } = useGame(code);
+  const { snap, presence, error, setError, notFound, send, join, rejoin, claimAbandon, serverNow } = useGame(code);
   const [selected, setSelected] = useState<number | null>(null);
   const [revivePick, setRevivePick] = useState<PieceType | null>(null);
   const [promo, setPromo] = useState<{ from: number; to: number } | null>(null);
@@ -59,6 +60,21 @@ export default function GamePage() {
     }
   });
 
+  // Opponent gone too long: count down, then claim the win (the server checks the time itself).
+  const someoneGone = !!state && state.status === "playing" && !!presence && (!presence.A || !presence.B);
+  useTick(someoneGone && !clockRunning, 500);
+  const lastClaim = useRef(0);
+  useEffect(() => {
+    if (!someoneGone || !seat || !presence || !state) return;
+    const opp = otherSeat(seat);
+    const since = presence.offlineSince[opp];
+    if (presence[opp] || since === undefined) return;
+    if (serverNow() - since >= ABANDON_MS && Date.now() - lastClaim.current > 10_000) {
+      lastClaim.current = Date.now();
+      claimAbandon();
+    }
+  });
+
   const myColor: Color = state && seat ? colorOfSeat(state, seat) : "w";
   const myTurn = !!state && !!seat && state.status === "playing" && state.turn === seat;
   const canMove = myTurn && state!.phase === "moves" && state!.movesLeft > 0;
@@ -76,11 +92,11 @@ export default function GamePage() {
     return (
       <ErrorScreen
         title={`No game called ${code.replace(/[^A-Z0-9]/g, "").slice(0, 8) || "that"}`}
-        body="Check the code with whoever sent it. Codes are four letters. Games are forgotten when the server restarts."
+        body="Check the code with whoever sent it. Games are cleared when the server restarts."
       />
     );
   }
-  if (!state || !pos) return <main className="center-msg"><p>Loading game {code}…</p></main>;
+  if (!state || !pos) return <GameSkeleton code={code} />;
 
   const shareUrl = typeof window !== "undefined" ? `${window.location.origin}/g/${code}` : "";
 
@@ -123,8 +139,6 @@ export default function GamePage() {
   const orientation: Color = seat ? myColor : "w";
   const bottomSeat: Seat = seat ?? (state.seats.A.color === "w" ? "A" : "B");
   const topSeat: Seat = otherSeat(bottomSeat);
-  const oppSeat = seat ? otherSeat(seat) : null;
-  const oppGone = !!oppSeat && presence !== null && !presence[oppSeat] && state.status === "playing";
 
   const copy = async () => {
     try { await navigator.clipboard.writeText(shareUrl); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { /* clipboard blocked */ }
@@ -139,8 +153,9 @@ export default function GamePage() {
           <strong>{code}</strong>
           <button type="button" className="btn-text" onClick={copy}>{copied ? "Link copied" : "Copy link"}</button>
         </div>
-        {presence && presence.spectators > 0 && <span className="muted watch-count">{presence.spectators} watching</span>}
-        {!seat && <span className="watching">Watching</span>}
+        {seat
+          ? presence && presence.spectators > 0 && <span className="muted watch-count">{presence.spectators} watching</span>
+          : <span className="watching">Watching</span>}
       </header>
 
       <div className="table">
@@ -164,12 +179,6 @@ export default function GamePage() {
 
         <aside className="side">
           {!seat && <RejoinPanel state={state} presence={presence} onRejoin={rejoin} />}
-          {oppGone && (
-            <p className="notice" role="status">
-              <span className="lp-dot" aria-hidden="true" />
-              {state.seats[oppSeat!]?.name} disconnected.
-            </p>
-          )}
           <TurnPanel
             state={state} seat={seat} myTurn={myTurn} drawing={drawing} pool={pool} revivePick={revivePick}
             setRevivePick={setRevivePick} act={act}
@@ -208,17 +217,29 @@ function PlayerBar({ state, seat, you, presence, now }: {
   const info = state.seats[seat];
   const color = colorOfSeat(state, seat);
   const active = state.status === "playing" && state.turn === seat;
-  const lost = state.captured[color].filter((p) => typeOf(p) !== "k");
+  const lost = state.captured[color];
+  // Strongest first, duplicates stacked, like the captured row on chess sites.
+  const groups = LOST_ORDER.map((t) => lost.filter((p) => typeOf(p) === t)).filter((g) => g.length > 0);
   const offline = presence !== null && !presence[seat];
   const left = clockLeft(state, seat, now);
+  const since = presence?.offlineSince[seat];
+  const graceLeft = offline && since !== undefined && state.status === "playing" ? ABANDON_MS - (now - since) : null;
   return (
     <div className={`pbar ${active ? "active" : ""}`}>
       <span className={`pdot pdot-${color}`} aria-hidden="true" />
       <span className="pname">{info ? info.name : "Open seat"}{you && <span className="muted"> (you)</span>}</span>
-      {offline ? <span className="badge-off">Disconnected</span> : <span className="pcolor muted">{colorName(color)}</span>}
-      {lost.length > 0 && (
+      {offline ? (
+        <span className="badge-off" title="They lose if they don't come back before this runs out">
+          Disconnected{graceLeft !== null && <span className="badge-time"> {formatClock(Math.max(0, graceLeft))}</span>}
+        </span>
+      ) : <span className="pcolor muted">{colorName(color)}</span>}
+      {groups.length > 0 && (
         <span className="plost" title="Captured pieces this side can bring back">
-          {lost.map((p, i) => <PieceGlyph key={i} piece={p} className="mini" />)}
+          {groups.map((g) => (
+            <span key={g[0]} className="plost-group">
+              {g.map((p, i) => <PieceGlyph key={i} piece={p} className="mini" />)}
+            </span>
+          ))}
         </span>
       )}
       {timerOn(state) && (
@@ -257,10 +278,11 @@ function TurnPanel(p: {
     const draw = state.winner === null;
     const won = seat && state.winner === seat;
     const winnerName = state.winner ? state.seats[state.winner]?.name : "";
+    const why = endText(state, seat);
     return (
       <section className={`turn-panel finished ${won ? "won" : ""}`}>
         <h2>{draw ? "Draw" : seat ? (won ? "You win" : "You lose") : `${winnerName} wins`}</h2>
-        <p className="turn-sub">{draw || state.winReason?.includes("time") ? state.winReason : `${winnerName} ${state.winReason}`}</p>
+        <p className="turn-sub">{why}</p>
         {seat && <button className="btn btn-primary btn-big" onClick={() => p.act({ type: "rematch" })}>Rematch</button>}
       </section>
     );
@@ -423,5 +445,33 @@ function GameLog({ state }: { state: PublicState }) {
         ))}
       </ol>
     </section>
+  );
+}
+
+/** Static stand-in with the game's own layout, so nothing jumps when the state arrives. */
+function GameSkeleton({ code }: { code: string }) {
+  return (
+    <main className="game" aria-busy="true">
+      <header className="topbar">
+        <Link href="/" className="wordmark small">Uno Chess</Link>
+        <div className="code-chip"><span className="muted">Code</span><strong>{code.slice(0, 8)}</strong></div>
+      </header>
+      <div className="table">
+        <div className="board-col">
+          <div className="pbar" aria-hidden="true" />
+          <div className="board-wrap" aria-hidden="true"><div className="board board-ghost" /></div>
+          <div className="pbar" aria-hidden="true" />
+        </div>
+        <aside className="side">
+          <section className="turn-panel turn-ghost" role="status">
+            <div className="pile" aria-hidden="true">
+              <div className="gcard gcard-lg gcard-empty" />
+              <div className="gcard gcard-lg gcard-empty" />
+            </div>
+            <p className="turn-sub">Loading game…</p>
+          </section>
+        </aside>
+      </div>
+    </main>
   );
 }

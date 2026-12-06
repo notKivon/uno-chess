@@ -47,12 +47,31 @@ export async function postJSON<T>(url: string, body: unknown, token?: string | n
   return data as T;
 }
 
-export interface Presence { A: boolean; B: boolean; spectators: number }
+export interface Presence {
+  A: boolean; B: boolean; spectators: number;
+  /** Server time (ms) each seat was last seen leaving, while it's disconnected. */
+  offlineSince: { A?: number; B?: number };
+}
 interface Snapshot { state: PublicState; version: number; seat: Seat | null }
 
 export function useGame(code: string) {
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  const [presence, setPresence] = useState<Presence | null>(null);
+  /** serverTime ≈ Date.now() + offset */
+  const offsetRef = useRef(0);
+  const [presence, setPresenceRaw] = useState<Presence | null>(null);
+  /** When we first noticed each seat offline (server time), for when the server doesn't say. */
+  const seenGone = useRef<{ A?: number; B?: number }>({});
+  const setPresence = useCallback((p: Omit<Presence, "offlineSince"> & { offlineSince?: Presence["offlineSince"] } | null) => {
+    if (!p) { setPresenceRaw(null); return; }
+    const now = Date.now() + offsetRef.current;
+    const since: Presence["offlineSince"] = {};
+    for (const s of ["A", "B"] as const) {
+      if (p[s]) { delete seenGone.current[s]; continue; }
+      seenGone.current[s] ??= now;
+      since[s] = p.offlineSince?.[s] ?? seenGone.current[s];
+    }
+    setPresenceRaw({ A: p.A, B: p.B, spectators: p.spectators, offlineSince: since });
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [token, setTokenState] = useState<string | null>(null);
@@ -65,8 +84,6 @@ export function useGame(code: string) {
   /** Requests go out one at a time so the server applies them in click order. */
   const chainRef = useRef<Promise<unknown>>(Promise.resolve());
   const snapRef = useRef<Snapshot | null>(null);
-  /** serverTime ≈ Date.now() + offset */
-  const offsetRef = useRef(0);
 
   useEffect(() => setTokenState(getToken(code)), [code]);
 
@@ -179,7 +196,7 @@ export function useGame(code: string) {
     window.addEventListener("focus", onFocus);
     cleanups.push(() => window.removeEventListener("focus", onFocus));
     return () => cleanups.forEach((f) => f());
-  }, [code, token, refresh, accept]);
+  }, [code, token, refresh, accept, setPresence]);
 
   const send = useCallback(async (action: Action) => {
     setError(null);
@@ -236,9 +253,18 @@ export function useGame(code: string) {
     }
   }, [code, refresh]);
 
+  /** Claim the win after the opponent has been gone too long. Quiet on failure; the caller retries. */
+  const claimAbandon = useCallback(async () => {
+    try {
+      const s = await postJSON<Snapshot & { now: number }>(`/api/games/${code}/abandon`, {}, getToken(code));
+      accept(s, s.now);
+      return true;
+    } catch { return false; }
+  }, [code, accept]);
+
   const serverNow = useCallback(() => Date.now() + offsetRef.current, []);
 
-  return { snap, presence, error, setError, notFound, send, join, rejoin, serverNow };
+  return { snap, presence, error, setError, notFound, send, join, rejoin, claimAbandon, serverNow };
 }
 
 /** Re-renders every `ms` while `active`. */

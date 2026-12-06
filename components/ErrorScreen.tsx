@@ -27,14 +27,14 @@ export function ErrorScreen({ title, body, retry }: { title: string; body: strin
           className="err-join"
           onSubmit={(e) => { e.preventDefault(); if (clean) router.push(`/g/${clean}`); }}
         >
-          <label className="field">
-            <span>Have a game code?</span>
+          <div className="field">
+            <label htmlFor="err-code">Have a game code?</label>
             <div className="row">
-              <input className="code-input" value={code} maxLength={6} placeholder="ABCD" spellCheck={false}
+              <input id="err-code" className="code-input" value={code} maxLength={6} placeholder="ABCD" spellCheck={false}
                 autoCapitalize="characters" onChange={(e) => setCode(e.target.value)} />
               <button className="btn" type="submit" disabled={!clean}>Open game</button>
             </div>
-          </label>
+          </div>
         </form>
       </div>
     </main>
