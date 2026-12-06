@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
-import { act, Action, PREDICTABLE, PublicState, Seat } from "./game";
+import { Action, PREDICTABLE, PublicState, Seat, predict } from "./game";
 
 const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 // Prefer the publishable key; fall back to the name Vercel's Supabase integration may set.
@@ -93,10 +93,9 @@ export function useGame(code: string) {
     if (!base) return;
     let state = base.state;
     if (base.seat) {
-      const blank = { deck: [], discard: [], tokens: { A: "", B: "" as string | null } };
       for (const { action } of pendingRef.current) {
         if (!PREDICTABLE.includes(action.type)) continue;
-        const r = act(state, blank, base.seat, action, Date.now() + offsetRef.current);
+        const r = predict(state, base.seat, action, Date.now() + offsetRef.current);
         if (typeof r !== "string") state = r.pub;
       }
     }
@@ -203,8 +202,9 @@ export function useGame(code: string) {
     const cur = snapRef.current;
     // Reject obviously invalid moves locally, without a round trip.
     if (cur?.seat && PREDICTABLE.includes(action.type)) {
-      const check = act(cur.state, { deck: [], discard: [], tokens: { A: "", B: "" } }, cur.seat, action, Date.now() + offsetRef.current);
-      if (typeof check === "string") { setError(check); return false; }
+      const check = predict(cur.state, cur.seat, action, Date.now() + offsetRef.current);
+      // A draw can't be predicted once the known cards run out; let the server do it.
+      if (typeof check === "string" && action.type !== "draw") { setError(check); return false; }
     }
     const entry = { id: nextId.current++, action };
     pendingRef.current = [...pendingRef.current, entry];

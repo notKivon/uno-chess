@@ -263,13 +263,17 @@ function TurnPanel(p: {
   // their flip, then settle onto the pile.
   const seenCard = useRef(state.card?.id ?? -1);
   const instantCard = useRef<number | null>(null);
-  // Our own draw: a face-down card leaves the deck on click, and flips face up when the server answers.
+  // Draws are normally shown instantly from the known upcoming cards. If those ran out, a face-down
+  // card leaves the deck on click and flips face up in place when the server answers.
   const pendingFrom = useRef<number | null | undefined>(undefined);
+  const pendingShown = useRef(false);
   const revealed = useRef<number | null>(null);
   if (drawing && pendingFrom.current === undefined) pendingFrom.current = state.card?.id ?? null;
   if (state.card && state.card.id !== seenCard.current) {
     seenCard.current = state.card.id;
-    if (pendingFrom.current !== undefined) { revealed.current = state.card.id; pendingFrom.current = undefined; }
+    if (pendingShown.current) revealed.current = state.card.id;
+    pendingFrom.current = undefined;
+    pendingShown.current = false;
     instantCard.current = state.phase === "draw" ? state.card.id : null;
   }
   // Total moves this card gave (a wild's count is only known once chosen).
@@ -297,6 +301,7 @@ function TurnPanel(p: {
   const instant = !!state.card && instantCard.current === state.card.id && state.phase === "draw";
   if (!drawing && pendingFrom.current !== undefined) pendingFrom.current = undefined; // draw failed
   const showPending = drawing && pendingFrom.current !== undefined;
+  if (showPending) pendingShown.current = true;
   const enter = state.card && revealed.current === state.card.id ? "reveal" : "flip-in";
   const cardClass = live ? enter : instant ? `${enter} then-settle` : "settled";
   const canDraw = myTurn && state.phase === "draw" && !drawing;

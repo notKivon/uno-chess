@@ -44,6 +44,8 @@ export interface PublicState {
   reviveLeft: number;
   deckCount: number;
   discardCount: number;
+  /** The next cards to be drawn (top of the deck last), so the drawer's browser can show a draw instantly. */
+  upcoming: Card[];
   lastMove: { from: number; to: number; seq: number } | null;
   revived: number[];
   winner: Seat | null;
@@ -88,6 +90,9 @@ export type Action =
   | { type: "declineDraw" };
 
 export const otherSeat = (s: Seat): Seat => (s === "A" ? "B" : "A");
+
+/** How many upcoming cards are shared with browsers. */
+export const UPCOMING = 8;
 export const timerOn = (pub: PublicState) => pub.settings.timer.minutes > 0;
 
 export function newGame(code: string, settings: Settings, hostName: string, hostToken: string) {
@@ -108,6 +113,7 @@ export function newGame(code: string, settings: Settings, hostName: string, host
     reviveLeft: 0,
     deckCount: 0,
     discardCount: 0,
+    upcoming: [],
     lastMove: null,
     revived: [],
     winner: null,
@@ -154,6 +160,7 @@ function startGame(pub: PublicState, secret: SecretState, now: number) {
   secret.discard = [];
   pub.deckCount = secret.deck.length;
   pub.discardCount = 0;
+  pub.upcoming = secret.deck.slice(-UPCOMING);
   pub.status = "playing";
   pub.turn = hostCol === "w" ? "A" : "B";
   pub.turnStartedAt = timerOn(pub) ? now : null;
@@ -293,6 +300,7 @@ export function act(pubIn: PublicState, secretIn: SecretState, seat: Seat, actio
     secret.discard = [];
     pub.deckCount = 0;
     pub.discardCount = 0;
+    pub.upcoming = [];
     log(pub, seat, `${name} asked for a rematch.`);
     return { pub, secret };
   }
@@ -352,14 +360,18 @@ export function act(pubIn: PublicState, secretIn: SecretState, seat: Seat, actio
           if (secret.discard.length === 0) return "No cards left to draw.";
           secret.deck = shuffle(secret.discard);
           secret.discard = [];
+          pub.deckCount = secret.deck.length;
+          pub.discardCount = 0;
           log(pub, null, "The deck ran out. Discards shuffled back in.");
         }
         const card = secret.deck.pop()!;
         secret.discard.push(card);
         pub.card = card;
         pub.revived = [];
-        pub.deckCount = secret.deck.length;
-        pub.discardCount = secret.discard.length;
+        // Counted from the public numbers so a browser predicting from `upcoming` gets them right too.
+        pub.deckCount = Math.max(0, pub.deckCount - 1);
+        pub.discardCount += 1;
+        pub.upcoming = secret.deck.slice(-UPCOMING);
         const label = cardLabel(card.key);
         const k = card.key;
 
@@ -481,5 +493,11 @@ export function act(pubIn: PublicState, secretIn: SecretState, seat: Seat, actio
   return "That can't be done right now.";
 }
 
+/** Run an action in the browser using only public state (the deck is stood in for by `upcoming`). */
+export function predict(pub: PublicState, seat: Seat, action: Action, now: number) {
+  const secret: SecretState = { deck: [...(pub.upcoming ?? [])], discard: [], tokens: { A: "", B: null } };
+  return act(pub, secret, seat, action, now);
+}
+
 /** Actions the client can safely predict without the hidden deck. */
-export const PREDICTABLE: Action["type"][] = ["move", "revive", "endRevive", "wild", "settings", "offerDraw", "acceptDraw", "declineDraw"];
+export const PREDICTABLE: Action["type"][] = ["draw", "move", "revive", "endRevive", "wild", "settings", "offerDraw", "acceptDraw", "declineDraw"];
