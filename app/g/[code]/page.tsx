@@ -1,0 +1,427 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Color, colorOf, isPromotion, Piece, PIECE_NAME, PieceType, targets as moveTargets, typeOf } from "@/lib/chess";
+import { Action, canReviveOn, clockLeft, colorOfSeat, otherSeat, PublicState, reviveCandidates, Seat, timerOn } from "@/lib/game";
+import { getName, Presence, saveName, useGame, useTick } from "@/lib/client";
+import { ChessBoard, PieceGlyph } from "@/components/Board";
+import { CardBack, GameCard } from "@/components/GameCard";
+import { Lobby } from "@/components/Lobby";
+import { RejoinPanel } from "@/components/RejoinPanel";
+import { ErrorScreen } from "@/components/ErrorScreen";
+
+const colorName = (c: Color) => (c === "w" ? "White" : "Black");
+
+function formatClock(ms: number) {
+  const s = Math.max(0, ms) / 1000;
+  if (s < 10) return s.toFixed(1);
+  const m = Math.floor(s / 60);
+  return `${m}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+}
+
+export default function GamePage() {
+  const params = useParams<{ code: string }>();
+  const code = String(params.code).toUpperCase();
+  const { snap, presence, error, setError, notFound, send, join, rejoin, serverNow } = useGame(code);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [revivePick, setRevivePick] = useState<PieceType | null>(null);
+  const [promo, setPromo] = useState<{ from: number; to: number } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [defaultName, setDefaultName] = useState("");
+
+  useEffect(() => setDefaultName(getName()), []);
+  useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(() => setError(null), 5000);
+    return () => clearTimeout(t);
+  }, [error, setError]);
+
+  const state = snap?.state;
+  const seat = snap?.seat ?? null;
+
+  // Reset local selections whenever the game moves on.
+  const phaseKey = state ? `${state.turnNumber}-${state.phase}-${state.movesLeft}-${state.reviveLeft}` : "";
+  useEffect(() => { setSelected(null); setPromo(null); }, [phaseKey]);
+  useEffect(() => { setRevivePick(null); }, [state?.turnNumber, state?.phase]);
+
+  // Clock: tick while running, and claim the win when a flag falls.
+  const clockRunning = !!state && state.status === "playing" && timerOn(state);
+  useTick(clockRunning, 200);
+  const claimed = useRef<string>("");
+  useEffect(() => {
+    if (!clockRunning || !seat || !state) return;
+    if (clockLeft(state, state.turn, serverNow()) <= 0) {
+      const key = `${state.gameNumber}-${state.turnNumber}`;
+      if (claimed.current !== key) { claimed.current = key; send({ type: "timeout" }); }
+    }
+  });
+
+  const myColor: Color = state && seat ? colorOfSeat(state, seat) : "w";
+  const myTurn = !!state && !!seat && state.status === "playing" && state.turn === seat;
+  const canMove = myTurn && state!.phase === "moves" && state!.movesLeft > 0;
+  const canRevive = myTurn && state!.phase === "revive";
+
+  const pos = useMemo(() => state && { board: state.board, castling: state.castling, ep: state.ep }, [state]);
+  const targets = useMemo(() => (pos && selected !== null ? moveTargets(pos, selected) : []), [pos, selected]);
+  const pool = state ? reviveCandidates(state, myColor) : [];
+  const dropTargets = useMemo(() => {
+    if (!state || !canRevive || !revivePick) return [];
+    return state.board.map((_, i) => i).filter((i) => canReviveOn(state, revivePick, i));
+  }, [state, canRevive, revivePick]);
+
+  if (notFound) {
+    return (
+      <ErrorScreen
+        title={`No game called ${code.replace(/[^A-Z0-9]/g, "").slice(0, 8) || "that"}`}
+        body="Check the code with whoever sent it. Codes are four letters. Games are forgotten when the server restarts."
+      />
+    );
+  }
+  if (!state || !pos) return <main className="center-msg"><p>Loading game {code}…</p></main>;
+
+  const shareUrl = typeof window !== "undefined" ? `${window.location.origin}/g/${code}` : "";
+
+  if (state.status === "waiting") {
+    return (
+      <Lobby
+        state={state} seat={seat} presence={presence} busy={false} error={error}
+        onSettings={(s) => send({ type: "settings", settings: s })}
+        onStart={() => send({ type: "start" })}
+        onJoin={(n) => { saveName(n); join(n); }}
+        onRejoin={rejoin}
+        defaultName={defaultName} shareUrl={shareUrl}
+      />
+    );
+  }
+
+  const act = async (a: Action) => {
+    if (a.type === "draw") setDrawing(true);
+    await send(a);
+    if (a.type === "draw") setDrawing(false);
+  };
+
+  const onSquare = (sq: number) => {
+    if (canRevive && revivePick) {
+      if (dropTargets.includes(sq)) act({ type: "revive", piece: revivePick, square: sq });
+      return;
+    }
+    if (!canMove) return;
+    const piece = state.board[sq];
+    if (selected !== null && targets.includes(sq)) {
+      if (isPromotion(pos, { from: selected, to: sq })) { setPromo({ from: selected, to: sq }); return; }
+      setSelected(null);
+      act({ type: "move", from: selected, to: sq });
+      return;
+    }
+    if (piece && colorOf(piece) === myColor) setSelected(sq === selected ? null : sq);
+    else setSelected(null);
+  };
+
+  const orientation: Color = seat ? myColor : "w";
+  const bottomSeat: Seat = seat ?? (state.seats.A.color === "w" ? "A" : "B");
+  const topSeat: Seat = otherSeat(bottomSeat);
+  const oppSeat = seat ? otherSeat(seat) : null;
+  const oppGone = !!oppSeat && presence !== null && !presence[oppSeat] && state.status === "playing";
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(shareUrl); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { /* clipboard blocked */ }
+  };
+
+  return (
+    <main className="game">
+      <header className="topbar">
+        <Link href="/" className="wordmark small">Uno Chess</Link>
+        <div className="code-chip">
+          <span className="muted">Code</span>
+          <strong>{code}</strong>
+          <button type="button" className="btn-text" onClick={copy}>{copied ? "Link copied" : "Copy link"}</button>
+        </div>
+        {presence && presence.spectators > 0 && <span className="muted watch-count">{presence.spectators} watching</span>}
+        {!seat && <span className="watching">Watching</span>}
+      </header>
+
+      <div className="table">
+        <div className="board-col">
+          <PlayerBar state={state} seat={topSeat} you={false} presence={presence} now={serverNow()} />
+          <ChessBoard
+            board={state.board}
+            orientation={orientation}
+            selected={selected}
+            targets={canMove ? targets : []}
+            movable={(sq) => canMove && !!state.board[sq] && colorOf(state.board[sq]!) === myColor}
+            onSquare={onSquare}
+            lastMove={state.lastMove}
+            revived={state.revived}
+            dropTargets={dropTargets}
+            spinKey={seat ? state.reversals : 0}
+            interactive={canMove || (canRevive && !!revivePick)}
+          />
+          <PlayerBar state={state} seat={bottomSeat} you={!!seat} presence={presence} now={serverNow()} />
+        </div>
+
+        <aside className="side">
+          {!seat && <RejoinPanel state={state} presence={presence} onRejoin={rejoin} />}
+          {oppGone && (
+            <p className="notice" role="status">
+              <span className="lp-dot" aria-hidden="true" />
+              {state.seats[oppSeat!]?.name} disconnected.
+            </p>
+          )}
+          <TurnPanel
+            state={state} seat={seat} myTurn={myTurn} drawing={drawing} pool={pool} revivePick={revivePick}
+            setRevivePick={setRevivePick} act={act}
+          />
+          <GameLog state={state} />
+        </aside>
+      </div>
+
+      {error && (
+        <div className="toast" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn-text" onClick={() => setError(null)}>Dismiss</button>
+        </div>
+      )}
+
+      {promo && (
+        <div className="promo-backdrop" onClick={() => setPromo(null)}>
+          <div className="promo" role="dialog" aria-label="Choose a promotion piece" onClick={(e) => e.stopPropagation()}>
+            <div className="promo-row">
+              {(["q", "r", "b", "n"] as PieceType[]).map((t) => (
+                <button key={t} type="button" aria-label={PIECE_NAME[t]} onClick={() => { act({ type: "move", ...promo, promotion: t }); setPromo(null); }}>
+                  <PieceGlyph piece={`${myColor}${t}` as Piece} />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+function PlayerBar({ state, seat, you, presence, now }: {
+  state: PublicState; seat: Seat; you: boolean; presence: Presence | null; now: number;
+}) {
+  const info = state.seats[seat];
+  const color = colorOfSeat(state, seat);
+  const active = state.status === "playing" && state.turn === seat;
+  const lost = state.captured[color].filter((p) => typeOf(p) !== "k");
+  const offline = presence !== null && !presence[seat];
+  const left = clockLeft(state, seat, now);
+  return (
+    <div className={`pbar ${active ? "active" : ""}`}>
+      <span className={`pdot pdot-${color}`} aria-hidden="true" />
+      <span className="pname">{info ? info.name : "Open seat"}{you && <span className="muted"> (you)</span>}</span>
+      {offline ? <span className="badge-off">Disconnected</span> : <span className="pcolor muted">{colorName(color)}</span>}
+      {lost.length > 0 && (
+        <span className="plost" title="Captured pieces this side can bring back">
+          {lost.map((p, i) => <PieceGlyph key={i} piece={p} className="mini" />)}
+        </span>
+      )}
+      {timerOn(state) && (
+        <span className={`clock ${active ? "running" : ""} ${left < 20_000 ? "low" : ""}`} aria-label={`${info?.name ?? "Player"} has ${formatClock(left)} left`}>
+          {formatClock(left)}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function TurnPanel(p: {
+  state: PublicState; seat: Seat | null; myTurn: boolean; drawing: boolean; pool: Piece[];
+  revivePick: PieceType | null; setRevivePick: (t: PieceType | null) => void;
+  act: (a: Action) => void;
+}) {
+  const { state, seat, myTurn, drawing } = p;
+  const turnName = state.seats[state.turn]?.name ?? "Opponent";
+
+  // Cards that end the turn on the spot (0, Skip, Reverse, +2 with nothing to revive…) still get
+  // their flip, then settle onto the pile.
+  const seenCard = useRef(state.card?.id ?? -1);
+  const instantCard = useRef<number | null>(null);
+  if (state.card && state.card.id !== seenCard.current) {
+    seenCard.current = state.card.id;
+    instantCard.current = state.phase === "draw" ? state.card.id : null;
+  }
+  // Total moves this card gave (a wild's count is only known once chosen).
+  const moveTotal = useRef({ id: -1, n: 0 });
+  if (state.card && state.phase === "moves") {
+    if (moveTotal.current.id !== state.card.id) moveTotal.current = { id: state.card.id, n: 0 };
+    moveTotal.current.n = Math.max(moveTotal.current.n, state.movesLeft);
+  }
+
+  if (state.status === "finished") {
+    const draw = state.winner === null;
+    const won = seat && state.winner === seat;
+    const winnerName = state.winner ? state.seats[state.winner]?.name : "";
+    return (
+      <section className={`turn-panel finished ${won ? "won" : ""}`}>
+        <h2>{draw ? "Draw" : seat ? (won ? "You win" : "You lose") : `${winnerName} wins`}</h2>
+        <p className="turn-sub">{draw || state.winReason?.includes("time") ? state.winReason : `${winnerName} ${state.winReason}`}</p>
+        {seat && <button className="btn btn-primary btn-big" onClick={() => p.act({ type: "rematch" })}>Rematch</button>}
+      </section>
+    );
+  }
+
+  const live = state.card && state.phase !== "draw";
+  const instant = !!state.card && instantCard.current === state.card.id && state.phase === "draw";
+  const cardClass = live ? "flip-in" : instant ? "flip-in then-settle" : "settled";
+  const canDraw = myTurn && state.phase === "draw" && !drawing;
+
+  // What the last card did, when it ended the turn by itself.
+  let note: string | null = null;
+  if (instant && state.card) {
+    const drawer = otherSeat(state.turn);
+    const you = seat === drawer;
+    const who = you ? "you" : state.seats[drawer]?.name ?? "them";
+    const k = state.card.key;
+    if (k === "0") note = `No moves for ${who}`;
+    else if (k === "skip") note = you ? "You were skipped" : `${who} was skipped`;
+    else if (k === "reverse") note = "Colours swapped";
+    else if (k === "draw2" || k === "draw4") note = `Nothing for ${who} to bring back`;
+    else note = `No legal moves for ${who}`;
+  }
+
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  let head: string;
+  let sub: string | null = note;
+  if (!myTurn) {
+    head = `${turnName}'s turn`;
+    if (state.phase === "moves") sub = `${plural(state.movesLeft, "move")} left`;
+    if (state.phase === "revive") sub = "Bringing back pieces";
+    if (state.phase === "wild") sub = "Choosing moves";
+  } else if (state.phase === "draw") {
+    head = "Your turn";
+  } else if (state.phase === "moves") {
+    head = `${plural(state.movesLeft, "move")} left`;
+    sub = "Use every move";
+  } else if (state.phase === "revive") {
+    head = p.revivePick ? `Place your ${PIECE_NAME[p.revivePick].toLowerCase()}` : `Bring back up to ${state.reviveLeft}`;
+  } else {
+    head = "How many moves?";
+  }
+
+  const pips = state.phase === "moves" ? Math.max(moveTotal.current.n, state.movesLeft) : 0;
+  const spent = pips - state.movesLeft;
+  const pipColor = state.card && state.card.color !== "wild" ? state.card.color : "wild";
+  const pickable = Array.from(new Set(p.pool.map((x) => typeOf(x))));
+
+  return (
+    <section className={`turn-panel ${myTurn ? "mine" : "theirs"}`}>
+      <div className="pile">
+        <button
+          type="button"
+          className="deck-btn"
+          onClick={() => p.act({ type: "draw" })}
+          disabled={!canDraw}
+          aria-label={`Draw a card. ${state.deckCount} left in the deck.`}
+        >
+          <CardBack size="lg" count={state.deckCount} />
+        </button>
+        <div className="discard">
+          {state.card ? (
+            <GameCard key={state.card.id} card={state.card} size="lg" className={cardClass} />
+          ) : (
+            <div className="gcard gcard-lg gcard-empty" aria-hidden="true" />
+          )}
+        </div>
+        <span className="pile-cue" aria-hidden="true">{canDraw ? "Draw a card" : ""}</span>
+        <span className={`move-pips pip-${pipColor}`} aria-hidden="true">
+          {Array.from({ length: pips }, (_, i) => <span key={i} className={i < spent ? "spent" : ""} />)}
+        </span>
+      </div>
+
+      <div className="turn-status" aria-live="polite">
+        <div className="turn-head-row">
+          <h2 className="turn-head">{head}</h2>
+          {myTurn && state.phase === "revive" && (
+            <button className="btn" onClick={() => p.act({ type: "endRevive" })}>Done</button>
+          )}
+        </div>
+        <div className="turn-slot">
+          {myTurn && state.phase === "wild" ? (
+            <div className="num-row" role="group" aria-label="Number of moves">
+              {Array.from({ length: state.settings.wildMax }, (_, i) => i + 1).map((n) => (
+                <button key={n} className="btn num-btn" onClick={() => p.act({ type: "wild", n })}>{n}</button>
+              ))}
+            </div>
+          ) : myTurn && state.phase === "revive" ? (
+            <div className="revive-tray" role="group" aria-label="Captured pieces" title="Pick a piece, then an empty square">
+              {pickable.map((t) => {
+                const count = p.pool.filter((x) => typeOf(x) === t).length;
+                return (
+                  <button key={t} type="button" className={p.revivePick === t ? "on" : ""} aria-pressed={p.revivePick === t}
+                    onClick={() => p.setRevivePick(p.revivePick === t ? null : t)} aria-label={`${PIECE_NAME[t]}, ${count} available`}>
+                    <PieceGlyph piece={p.pool.find((x) => typeOf(x) === t)!} />
+                    {count > 1 && <span className="count">×{count}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="turn-sub">{sub}</p>
+          )}
+        </div>
+      </div>
+
+      {seat && <GameControls state={state} seat={seat} act={p.act} />}
+    </section>
+  );
+}
+
+function GameControls({ state, seat, act }: { state: PublicState; seat: Seat; act: (a: Action) => void }) {
+  const [confirmResign, setConfirmResign] = useState(false);
+  const opp = state.seats[otherSeat(seat)]?.name ?? "Your opponent";
+
+  if (state.drawOffer && state.drawOffer !== seat) {
+    return (
+      <div className="controls offer-in" role="alert">
+        <p className="controls-msg"><strong>{opp}</strong> offers a draw</p>
+        <button className="btn btn-primary" onClick={() => act({ type: "acceptDraw" })}>Accept</button>
+        <button className="btn" onClick={() => act({ type: "declineDraw" })}>Decline</button>
+      </div>
+    );
+  }
+  if (confirmResign) {
+    return (
+      <div className="controls confirm">
+        <p className="controls-msg">Resign this game?</p>
+        <button className="btn btn-danger" onClick={() => { setConfirmResign(false); act({ type: "resign" }); }}>Resign</button>
+        <button className="btn" onClick={() => setConfirmResign(false)}>Cancel</button>
+      </div>
+    );
+  }
+  if (state.drawOffer === seat) {
+    return (
+      <div className="controls offer-out">
+        <p className="controls-msg">Draw offered</p>
+        <button className="btn" onClick={() => act({ type: "declineDraw" })}>Cancel offer</button>
+      </div>
+    );
+  }
+  return (
+    <div className="controls">
+      <button className="btn" onClick={() => act({ type: "offerDraw" })} disabled={state.lastOfferTurn[seat] === state.turnNumber}>
+        Offer draw
+      </button>
+      <button className="btn btn-danger-outline" onClick={() => setConfirmResign(true)}>Resign</button>
+    </div>
+  );
+}
+
+function GameLog({ state }: { state: PublicState }) {
+  const entries = state.log.slice(-30).reverse();
+  return (
+    <section className="log">
+      <h3>Game log</h3>
+      <ol>
+        {entries.map((e) => (
+          <li key={e.id} className={e.seat ? `log-seat log-${e.seat}` : "log-sys"}>{e.text}</li>
+        ))}
+      </ol>
+    </section>
+  );
+}
