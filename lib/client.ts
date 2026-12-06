@@ -5,8 +5,8 @@ import { createClient } from "@supabase/supabase-js";
 import { act, Action, PREDICTABLE, PublicState, Seat } from "./game";
 
 const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const SB_ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-const realtime = SB_URL && SB_ANON ? createClient(SB_URL, SB_ANON, { auth: { persistSession: false } }) : null;
+const SB_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+const realtime = SB_URL && SB_KEY ? createClient(SB_URL, SB_KEY, { auth: { persistSession: false } }) : null;
 
 const tokenKey = (code: string) => `unochess:token:${code}`;
 const memTokens = new Map<string, string>();

@@ -28,14 +28,14 @@ Without Supabase variables the app keeps games in memory, so two browser windows
 ## Deploy (Vercel + Supabase)
 
 1. Create a Supabase project. Run `supabase/migrations/20261206000000_games.sql` in the SQL editor (or `supabase link` then `supabase db push`).
-2. Import this repo into Vercel and set the three variables from `.env.example`.
+2. Import this repo into Vercel and set the three variables from `.env.example`: the project URL, the publishable key (`sb_publishable_…`) and the secret key (`sb_secret_…`).
 3. Deploy.
 
 How it fits together:
 
 - All rules run on the server in `app/api/games/*` (`lib/game.ts`, `lib/chess.ts`). Clients send actions; the server validates them.
 - `games` holds the public state and is readable by anyone, which is what spectators and Realtime use.
-- `game_secrets` holds deck order and player tokens. It has no RLS policies, so only the service role key can read it. Nobody can peek at the next card.
+- `game_secrets` holds deck order and player tokens. It has no RLS policies, so only the server's secret key can read it. Nobody can peek at the next card.
 - Writes are version-checked (`update_game` function) so two requests can't clobber each other.
 - Browsers get updates through Supabase Realtime, with a slow poll as backup.
 - Players are identified by a random token saved in `localStorage`, so refreshing keeps your seat. There are no accounts.

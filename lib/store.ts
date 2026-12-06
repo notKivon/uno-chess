@@ -44,7 +44,7 @@ const memoryStore: Store = {
 
 let client: SupabaseClient | null = null;
 export function sb() {
-  client ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+  client ??= createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
     auth: { persistSession: false },
   });
   return client;
@@ -80,5 +80,5 @@ const supabaseStore: Store = {
   },
 };
 
-export const usingSupabase = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+export const usingSupabase = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SECRET_KEY);
 export const store: Store = usingSupabase ? supabaseStore : memoryStore;
