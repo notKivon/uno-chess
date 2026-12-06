@@ -30,7 +30,8 @@ export default function GamePage() {
   const [revivePick, setRevivePick] = useState<PieceType | null>(null);
   const [promo, setPromo] = useState<{ from: number; to: number } | null>(null);
   const [copied, setCopied] = useState(false);
-  const [drawing, setDrawing] = useState(false);
+  /** Card id showing when we clicked Draw (null = none yet); undefined when not drawing. */
+  const [drawFrom, setDrawFrom] = useState<number | null | undefined>(undefined);
   const [defaultName, setDefaultName] = useState("");
 
   useEffect(() => setDefaultName(getName()), []);
@@ -114,9 +115,9 @@ export default function GamePage() {
   }
 
   const act = async (a: Action) => {
-    if (a.type === "draw") setDrawing(true);
+    if (a.type === "draw") setDrawFrom(state.card?.id ?? null);
     await send(a);
-    if (a.type === "draw") setDrawing(false);
+    if (a.type === "draw") setDrawFrom(undefined);
   };
 
   const onSquare = (sq: number) => {
@@ -180,7 +181,7 @@ export default function GamePage() {
         <aside className="side">
           {!seat && <RejoinPanel state={state} presence={presence} onRejoin={rejoin} />}
           <TurnPanel
-            state={state} seat={seat} myTurn={myTurn} drawing={drawing} pool={pool} revivePick={revivePick}
+            state={state} seat={seat} myTurn={myTurn} drawFrom={drawFrom} pool={pool} revivePick={revivePick}
             setRevivePick={setRevivePick} act={act}
           />
           <GameLog state={state} />
@@ -252,27 +253,27 @@ function PlayerBar({ state, seat, you, presence, now }: {
 }
 
 function TurnPanel(p: {
-  state: PublicState; seat: Seat | null; myTurn: boolean; drawing: boolean; pool: Piece[];
+  state: PublicState; seat: Seat | null; myTurn: boolean; drawFrom: number | null | undefined; pool: Piece[];
   revivePick: PieceType | null; setRevivePick: (t: PieceType | null) => void;
   act: (a: Action) => void;
 }) {
-  const { state, seat, myTurn, drawing } = p;
+  const { state, seat, myTurn, drawFrom } = p;
+  const drawing = drawFrom !== undefined;
   const turnName = state.seats[state.turn]?.name ?? "Opponent";
 
   // Cards that end the turn on the spot (0, Skip, Reverse, +2 with nothing to revive…) still get
   // their flip, then settle onto the pile.
   const seenCard = useRef(state.card?.id ?? -1);
   const instantCard = useRef<number | null>(null);
-  // Draws are normally shown instantly from the known upcoming cards. If those ran out, a face-down
-  // card leaves the deck on click and flips face up in place when the server answers.
-  const pendingFrom = useRef<number | null | undefined>(undefined);
+  // Draws are normally shown instantly from the known upcoming cards. Only if the browser couldn't
+  // predict it (the card on the pile is still the one from before the click) does a face-down card
+  // wait on the pile, flipping face up in place when the server answers.
+  const showPending = drawing && (state.card?.id ?? null) === drawFrom;
   const pendingShown = useRef(false);
   const revealed = useRef<number | null>(null);
-  if (drawing && pendingFrom.current === undefined) pendingFrom.current = state.card?.id ?? null;
   if (state.card && state.card.id !== seenCard.current) {
     seenCard.current = state.card.id;
     if (pendingShown.current) revealed.current = state.card.id;
-    pendingFrom.current = undefined;
     pendingShown.current = false;
     instantCard.current = state.phase === "draw" ? state.card.id : null;
   }
@@ -299,8 +300,6 @@ function TurnPanel(p: {
 
   const live = state.card && state.phase !== "draw";
   const instant = !!state.card && instantCard.current === state.card.id && state.phase === "draw";
-  if (!drawing && pendingFrom.current !== undefined) pendingFrom.current = undefined; // draw failed
-  const showPending = drawing && pendingFrom.current !== undefined;
   if (showPending) pendingShown.current = true;
   const enter = state.card && revealed.current === state.card.id ? "reveal" : "flip-in";
   const cardClass = live ? enter : instant ? `${enter} then-settle` : "settled";
@@ -358,7 +357,11 @@ function TurnPanel(p: {
         </button>
         <div className="discard">
           {state.card ? (
-            <GameCard key={state.card.id} card={state.card} size="lg" className={cardClass} />
+            // Two faces so the flip shows the card's back first, then its face.
+            <div key={state.card.id} className={`flipper ${cardClass}`}>
+              <GameCard card={state.card} size="lg" className="face face-front" />
+              <div className="face face-back" aria-hidden="true"><CardBack size="lg" /></div>
+            </div>
           ) : (
             <div className="gcard gcard-lg gcard-empty" aria-hidden="true" />
           )}

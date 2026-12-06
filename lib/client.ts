@@ -9,6 +9,9 @@ const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SB_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const realtime = SB_URL && SB_KEY ? createClient(SB_URL, SB_KEY, { auth: { persistSession: false } }) : null;
 
+/** Identifies this browser tab's actions. */
+const TAB_ID = Math.random().toString(36).slice(2, 10);
+
 const tokenKey = (code: string) => `unochess:token:${code}`;
 const memTokens = new Map<string, string>();
 
@@ -108,6 +111,13 @@ export function useGame(code: string) {
     if (serverNow) offsetRef.current = serverNow - Date.now();
     if (baseRef.current && s.version < baseRef.current.version) return; // stale
     baseRef.current = s;
+    // Drop predictions the server has already applied (it may tell us via the live update before
+    // the action's own response arrives), so they aren't replayed twice.
+    const done = s.seat ? s.state.lastCid?.[s.seat] : undefined;
+    if (done) {
+      const [tab, n] = done.split(":");
+      if (tab === TAB_ID) pendingRef.current = pendingRef.current.filter((p) => p.id > Number(n));
+    }
     seatRef.current = s.seat;
     render();
   }, [render]);
@@ -212,7 +222,7 @@ export function useGame(code: string) {
 
     const run = async () => {
       try {
-        const s = await postJSON<Snapshot & { now: number }>(`/api/games/${code}/action`, { action }, getToken(code));
+        const s = await postJSON<Snapshot & { now: number }>(`/api/games/${code}/action`, { action, cid: `${TAB_ID}:${entry.id}` }, getToken(code));
         pendingRef.current = pendingRef.current.filter((p) => p.id !== entry.id);
         accept(s, s.now);
         return true;

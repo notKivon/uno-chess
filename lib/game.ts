@@ -44,6 +44,8 @@ export interface PublicState {
   reviveLeft: number;
   deckCount: number;
   discardCount: number;
+  /** Last client action id applied per seat ("tab:n"), so a browser knows which predictions landed. */
+  lastCid?: { A?: string; B?: string };
   /** The next cards to be drawn (top of the deck last), so the drawer's browser can show a draw instantly. */
   upcoming: Card[];
   lastMove: { from: number; to: number; seq: number } | null;
