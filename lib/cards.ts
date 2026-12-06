@@ -45,9 +45,15 @@ export interface Settings {
 export const TIMER_MINUTES = [0, 1, 3, 5, 10, 15, 30];
 export const TIMER_INCREMENTS = [0, 2, 5, 10, 30];
 
+/** Default counts: fewer cards that end your turn without a move than a real Uno deck. */
+export const DEFAULT_COUNTS: Record<CardKey, number> = {
+  ...STANDARD_COUNTS,
+  "0": 2, skip: 3, reverse: 4, draw2: 4, draw4: 2,
+};
+
 export function defaultSettings(): Settings {
   return {
-    counts: { ...STANDARD_COUNTS },
+    counts: { ...DEFAULT_COUNTS },
     enabled: { ...DEFAULT_ENABLED },
     colorMode: "random",
     wildMax: 3,

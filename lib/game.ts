@@ -345,64 +345,71 @@ export function act(pubIn: PublicState, secretIn: SecretState, seat: Seat, actio
   switch (action.type) {
     case "draw": {
       if (pub.phase !== "draw") return "You already drew a card this turn.";
-      if (secret.deck.length === 0) {
-        if (secret.discard.length === 0) return "No cards left to draw.";
-        secret.deck = shuffle(secret.discard);
-        secret.discard = [];
-        log(pub, null, "The deck ran out. Discards shuffled back in.");
-      }
-      const card = secret.deck.pop()!;
-      secret.discard.push(card);
-      pub.card = card;
-      pub.revived = [];
-      pub.deckCount = secret.deck.length;
-      pub.discardCount = secret.discard.length;
-      const label = cardLabel(card.key);
-      const k = card.key;
+      // +2/+4 with nothing to bring back draws again instead of wasting the turn (bounded, in case
+      // the deck is all revive cards).
+      for (let attempt = 0; ; attempt++) {
+        if (secret.deck.length === 0) {
+          if (secret.discard.length === 0) return "No cards left to draw.";
+          secret.deck = shuffle(secret.discard);
+          secret.discard = [];
+          log(pub, null, "The deck ran out. Discards shuffled back in.");
+        }
+        const card = secret.deck.pop()!;
+        secret.discard.push(card);
+        pub.card = card;
+        pub.revived = [];
+        pub.deckCount = secret.deck.length;
+        pub.discardCount = secret.discard.length;
+        const label = cardLabel(card.key);
+        const k = card.key;
 
-      if (/^\d$/.test(k)) {
-        const n = Number(k);
-        if (n === 0) {
-          log(pub, seat, `${name} drew 0. No moves.`);
+        if (/^\d$/.test(k)) {
+          const n = Number(k);
+          if (n === 0) {
+            log(pub, seat, `${name} drew 0. No moves.`);
+            endTurn(pub, now);
+          } else if (!hasAnyMove(position(pub), myColor)) {
+            log(pub, seat, `${name} drew ${n} but has no legal moves.`);
+            endTurn(pub, now);
+          } else {
+            log(pub, seat, `${name} drew ${n}. ${n} move${n === 1 ? "" : "s"} to make.`);
+            pub.phase = "moves";
+            pub.movesLeft = n;
+          }
+        } else if (k === "skip") {
+          log(pub, seat, `${name} drew Skip. Turn over.`);
           endTurn(pub, now);
-        } else if (!hasAnyMove(position(pub), myColor)) {
-          log(pub, seat, `${name} drew ${n} but has no legal moves.`);
+        } else if (k === "reverse") {
+          pub.seats.A.color = other(pub.seats.A.color);
+          if (pub.seats.B) pub.seats.B.color = other(pub.seats.B.color);
+          pub.reversals += 1;
+          log(pub, seat, `${name} drew Reverse. Sides swap: ${name} now plays ${pub.seats[seat]!.color === "w" ? "white" : "black"}.`);
           endTurn(pub, now);
-        } else {
-          log(pub, seat, `${name} drew ${n}. ${n} move${n === 1 ? "" : "s"} to make.`);
-          pub.phase = "moves";
-          pub.movesLeft = n;
+        } else if (k === "draw2" || k === "draw4") {
+          const n = k === "draw2" ? 2 : 4;
+          const avail = reviveCandidates(pub, myColor).length;
+          if (avail === 0 && attempt < 10) {
+            log(pub, seat, `${name} drew ${label} with nothing to bring back, and draws again.`);
+            continue;
+          } else if (avail === 0) {
+            log(pub, seat, `${name} drew ${label}, but has no captured pieces to bring back.`);
+            endTurn(pub, now);
+          } else {
+            pub.phase = "revive";
+            pub.reviveLeft = Math.min(n, avail);
+            log(pub, seat, `${name} drew ${label}. Bring back up to ${pub.reviveLeft} piece${pub.reviveLeft === 1 ? "" : "s"}.`);
+          }
+        } else if (k === "wild") {
+          if (!hasAnyMove(position(pub), myColor)) {
+            log(pub, seat, `${name} drew Wild but has no legal moves.`);
+            endTurn(pub, now);
+          } else {
+            pub.phase = "wild";
+            log(pub, seat, `${name} drew Wild.`);
+          }
         }
-      } else if (k === "skip") {
-        log(pub, seat, `${name} drew Skip. Turn over.`);
-        endTurn(pub, now);
-      } else if (k === "reverse") {
-        pub.seats.A.color = other(pub.seats.A.color);
-        if (pub.seats.B) pub.seats.B.color = other(pub.seats.B.color);
-        pub.reversals += 1;
-        log(pub, seat, `${name} drew Reverse. Sides swap: ${name} now plays ${pub.seats[seat]!.color === "w" ? "white" : "black"}.`);
-        endTurn(pub, now);
-      } else if (k === "draw2" || k === "draw4") {
-        const n = k === "draw2" ? 2 : 4;
-        const avail = reviveCandidates(pub, myColor).length;
-        if (avail === 0) {
-          log(pub, seat, `${name} drew ${label}, but has no captured pieces to bring back.`);
-          endTurn(pub, now);
-        } else {
-          pub.phase = "revive";
-          pub.reviveLeft = Math.min(n, avail);
-          log(pub, seat, `${name} drew ${label}. Bring back up to ${pub.reviveLeft} piece${pub.reviveLeft === 1 ? "" : "s"}.`);
-        }
-      } else if (k === "wild") {
-        if (!hasAnyMove(position(pub), myColor)) {
-          log(pub, seat, `${name} drew Wild but has no legal moves.`);
-          endTurn(pub, now);
-        } else {
-          pub.phase = "wild";
-          log(pub, seat, `${name} drew Wild.`);
-        }
+        return { pub, secret };
       }
-      return { pub, secret };
     }
 
     case "wild": {
